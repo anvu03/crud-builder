@@ -1,6 +1,7 @@
 using System.Collections;
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
+using System.Linq.Expressions;
 using System.Reflection;
 using Dapper;
 using EzCrud.Sql;
@@ -94,6 +95,181 @@ public sealed class SqlServerCrudQueryBuilderTests
         Assert.Equal("Update mask cannot include [Key] properties: Id.", exception.Message);
     }
 
+    [Fact]
+    public void BuildUpdate_WithTypedMask_BuildsSameSqlAndParameters()
+    {
+        var model = new TestProduct
+        {
+            Id = 42,
+            Name = "Keyboard",
+            Price = 79.99m,
+            CreatedAtUtc = DateTime.UtcNow
+        };
+
+        var stringArtifact = _builder.BuildUpdate(model, ["Name", "Price"]);
+        var typedArtifact = _builder.BuildUpdate(model, x => x.Name, x => x.Price);
+
+        Assert.Equal(stringArtifact.Query, typedArtifact.Query);
+        Assert.Equal(
+            DescribeParameters(stringArtifact.Parameters).Select(ToTuple),
+            DescribeParameters(typedArtifact.Parameters).Select(ToTuple));
+    }
+
+    [Fact]
+    public void BuildUpdate_WithTypedMaskAndTableOverride_UsesExpectedSql()
+    {
+        var model = new TestProduct
+        {
+            Id = 42,
+            Name = "Keyboard",
+            Price = 79.99m
+        };
+
+        var artifact = _builder.BuildUpdate(model, "sales.Products", x => x.Name, x => x.Price);
+
+        Assert.Equal(
+            "UPDATE [sales].[Products] SET [product_name] = @Name, [Price] = @Price WHERE [Id] = @Id;",
+            artifact.Query);
+    }
+
+    [Fact]
+    public void BuildUpdate_WithTypedMask_SupportsBoxedValueTypeProperty()
+    {
+        var model = new TypedMaskValueTypeModel
+        {
+            Id = 7,
+            Quantity = 12
+        };
+
+        var artifact = _builder.BuildUpdate(model, x => x.Quantity);
+        var parameters = DescribeParameters(artifact.Parameters);
+
+        Assert.Equal(
+            "UPDATE [dbo].[Inventory] SET [Quantity] = @Quantity WHERE [Id] = @Id;",
+            artifact.Query);
+        Assert.Collection(
+            parameters,
+            quantity => Assert.Equal(("Quantity", "12", "Int32", (int?)null, (byte?)null, (byte?)null), ToTuple(quantity)),
+            id => Assert.Equal(("Id", "7", "Int32", (int?)null, (byte?)null, (byte?)null), ToTuple(id)));
+    }
+
+    [Fact]
+    public void BuildUpdate_WithTypedMask_RejectsNestedPropertyExpression()
+    {
+        var model = new TypedMaskNestedModel
+        {
+            Id = 1,
+            Child = new TypedMaskChildModel
+            {
+                Name = "Nested"
+            }
+        };
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => _builder.BuildUpdate(model, x => x.Child.Name));
+
+        Assert.Equal(
+            "Update mask expression 'x => x.Child.Name' must reference top-level model property.",
+            exception.Message);
+    }
+
+    [Fact]
+    public void BuildUpdate_WithTypedMask_RejectsMethodCallExpression()
+    {
+        var model = new TestProduct
+        {
+            Id = 42,
+            Name = "Keyboard"
+        };
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => _builder.BuildUpdate(model, x => x.Name.ToUpper()));
+
+        Assert.Equal(
+            "Update mask expression 'x => x.Name.ToUpper()' must be direct property access.",
+            exception.Message);
+    }
+
+    [Fact]
+    public void BuildUpdate_WithTypedMask_RejectsKeyProperty()
+    {
+        var model = new TestProduct
+        {
+            Id = 42,
+            Name = "Keyboard"
+        };
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => _builder.BuildUpdate(model, x => x.Id));
+
+        Assert.Equal("Update mask cannot include [Key] properties: Id.", exception.Message);
+    }
+
+    [Fact]
+    public void BuildUpdate_WithTypedMask_RejectsGeneratedProperty()
+    {
+        var model = new TestProduct
+        {
+            Id = 42,
+            Name = "Keyboard",
+            CreatedAtUtc = DateTime.UtcNow
+        };
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => _builder.BuildUpdate(model, x => x.CreatedAtUtc));
+
+        Assert.Equal(
+            "Update mask cannot include generated/computed properties: CreatedAtUtc.",
+            exception.Message);
+    }
+
+    [Fact]
+    public void BuildUpdate_WithTypedMask_RejectsEmptyExpressionList()
+    {
+        var model = new TestProduct
+        {
+            Id = 42,
+            Name = "Keyboard"
+        };
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => _builder.BuildUpdate(model, Array.Empty<Expression<Func<TestProduct, object?>>>())); 
+
+        Assert.Equal("Update mask cannot be empty.", exception.Message);
+    }
+
+    [Fact]
+    public void BuildUpdate_WithTypedMask_RejectsNullExpressionEntry()
+    {
+        var model = new TestProduct
+        {
+            Id = 42,
+            Name = "Keyboard"
+        };
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => _builder.BuildUpdate(model, new Expression<Func<TestProduct, object?>>[] { null! }));
+
+        Assert.Equal("Update mask cannot contain null property expressions.", exception.Message);
+    }
+
+    [Fact]
+    public void BuildUpdate_WithTypedMask_RejectsStaticPropertyExpression()
+    {
+        var model = new TypedMaskStaticModel
+        {
+            Id = 3,
+            Name = "Keyboard"
+        };
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => _builder.BuildUpdate(model, x => TypedMaskStaticModel.GlobalName));
+
+        Assert.Equal(
+            "Update mask expression 'x => TypedMaskStaticModel.GlobalName' cannot reference static property 'GlobalName'.",
+            exception.Message);
+    }
+
     private static (string Name, string Value, string? DbType, int? Size, byte? Precision, byte? Scale) ToTuple(
         ParameterDescription description)
     {
@@ -173,5 +349,37 @@ public sealed class SqlServerCrudQueryBuilderTests
 
         [NotMapped]
         public string? LocalOnly { get; set; }
+    }
+
+    [Table("Inventory", Schema = "dbo")]
+    private sealed class TypedMaskValueTypeModel
+    {
+        [Key]
+        public int Id { get; set; }
+
+        public int Quantity { get; set; }
+    }
+
+    private sealed class TypedMaskNestedModel
+    {
+        [Key]
+        public int Id { get; set; }
+
+        public TypedMaskChildModel Child { get; set; } = new();
+    }
+
+    private sealed class TypedMaskChildModel
+    {
+        public string Name { get; set; } = string.Empty;
+    }
+
+    private sealed class TypedMaskStaticModel
+    {
+        [Key]
+        public int Id { get; set; }
+
+        public string Name { get; set; } = string.Empty;
+
+        public static string GlobalName { get; set; } = string.Empty;
     }
 }

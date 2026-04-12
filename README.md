@@ -73,7 +73,8 @@ var artifact = builder.BuildUpdate(
         Name = "Keyboard",
         Price = 79.99m
     },
-    updateMask: ["Name", "Price"]);
+    x => x.Name,
+    x => x.Price);
 
 Console.WriteLine(artifact.Query);
 // UPDATE [dbo].[Products] SET [product_name] = @Name, [Price] = @Price WHERE [Id] = @Id;
@@ -81,8 +82,16 @@ Console.WriteLine(artifact.Query);
 
 `BuildUpdate` uses:
 
-- `updateMask` to choose which properties are written in the `SET` clause
+- typed property expressions to choose which properties are written in the `SET` clause
 - `[Key]` properties for the `WHERE` clause
+
+For dynamic scenarios, the existing string-mask overload remains available:
+
+```csharp
+var artifact = builder.BuildUpdate(
+    product,
+    updateMask: ["Name", "Price"]);
+```
 
 ## Model Conventions
 
@@ -113,6 +122,7 @@ Supported scalar property types include:
 - `SqlQueryArtifact`
 
 `SqlQueryArtifact` contains the generated query and the Dapper `DynamicParameters` instance.
+`BuildUpdate` supports both typed property expressions and string masks.
 
 ## Build and Test
 

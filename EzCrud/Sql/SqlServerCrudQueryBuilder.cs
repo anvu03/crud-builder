@@ -1,4 +1,6 @@
 using System.Data;
+using System.Linq.Expressions;
+using System.Reflection;
 using Dapper;
 
 namespace EzCrud.Sql;
@@ -39,6 +41,24 @@ public sealed class SqlServerCrudQueryBuilder : ISqlServerCrudQueryBuilder
 
     public SqlQueryArtifact BuildUpdate<T>(
         T model,
+        params Expression<Func<T, object?>>[] updateMask)
+    {
+        return BuildUpdate(model, tableNameOverride: null, updateMask);
+    }
+
+    public SqlQueryArtifact BuildUpdate<T>(
+        T model,
+        string? tableNameOverride,
+        params Expression<Func<T, object?>>[] updateMask)
+    {
+        ArgumentNullException.ThrowIfNull(updateMask);
+
+        var propertyNames = updateMask.Select(GetPropertyName).ToArray();
+        return BuildUpdate(model, propertyNames, tableNameOverride);
+    }
+
+    public SqlQueryArtifact BuildUpdate<T>(
+        T model,
         string[] updateMask,
         string? tableNameOverride = null)
     {
@@ -71,6 +91,58 @@ public sealed class SqlServerCrudQueryBuilder : ISqlServerCrudQueryBuilder
         var query = $"UPDATE {tableName} SET {setSql} WHERE {whereSql};";
 
         return new SqlQueryArtifact(query, parameters);
+    }
+
+    private static string GetPropertyName<T>(Expression<Func<T, object?>> expression)
+    {
+        if (expression is null)
+        {
+            throw new InvalidOperationException("Update mask cannot contain null property expressions.");
+        }
+
+        var body = expression.Body;
+        if (body is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } unaryExpression)
+        {
+            body = unaryExpression.Operand;
+        }
+
+        if (body is MethodCallExpression)
+        {
+            throw new InvalidOperationException(
+                $"Update mask expression '{expression}' must be direct property access.");
+        }
+
+        if (body is not MemberExpression memberExpression)
+        {
+            throw new InvalidOperationException(
+                $"Update mask expression '{expression}' must be direct property access.");
+        }
+
+        if (memberExpression.Member is not PropertyInfo propertyInfo)
+        {
+            throw new InvalidOperationException(
+                $"Update mask expression '{expression}' must reference property, not field.");
+        }
+
+        if (propertyInfo.GetMethod?.IsStatic == true)
+        {
+            throw new InvalidOperationException(
+                $"Update mask expression '{expression}' cannot reference static property '{propertyInfo.Name}'.");
+        }
+
+        if (propertyInfo.GetIndexParameters().Length > 0)
+        {
+            throw new InvalidOperationException(
+                $"Update mask expression '{expression}' cannot reference indexer property '{propertyInfo.Name}'.");
+        }
+
+        if (memberExpression.Expression is not ParameterExpression)
+        {
+            throw new InvalidOperationException(
+                $"Update mask expression '{expression}' must reference top-level model property.");
+        }
+
+        return propertyInfo.Name;
     }
 
     private static void AddParameter<T>(DynamicParameters parameters, SqlPropertyMetadata property, T model)
