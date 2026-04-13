@@ -1,9 +1,7 @@
-using System.Collections;
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
+using System.Data;
 using System.Linq.Expressions;
-using System.Reflection;
-using Dapper;
 using EzCrud.Sql;
 
 namespace EzCrud.Tests;
@@ -24,7 +22,9 @@ public sealed class SqlServerCrudQueryBuilderTests
         };
 
         var artifact = _builder.BuildInsert(model);
-        var parameters = DescribeParameters(artifact.Parameters);
+        var parameters = artifact.Parameters;
+
+        Assert.IsAssignableFrom<IReadOnlyList<SqlParameterArtifact>>(artifact.Parameters);
 
         Assert.Equal(
             "INSERT INTO [dbo].[Products] ([product_name], [Price]) VALUES (@Name, @Price);",
@@ -36,7 +36,7 @@ public sealed class SqlServerCrudQueryBuilderTests
             {
                 Assert.Equal("Name", name.Name);
                 Assert.Equal("Keyboard", name.Value);
-                Assert.Equal("String", name.DbType);
+                Assert.Equal(DbType.String, name.DbType);
                 Assert.Equal(64, name.Size);
                 Assert.Null(name.Precision);
                 Assert.Null(name.Scale);
@@ -44,8 +44,8 @@ public sealed class SqlServerCrudQueryBuilderTests
             price =>
             {
                 Assert.Equal("Price", price.Name);
-                Assert.Equal("DBNull", price.Value);
-                Assert.Equal("Decimal", price.DbType);
+                Assert.Same(DBNull.Value, price.Value);
+                Assert.Equal(DbType.Decimal, price.DbType);
                 Assert.Null(price.Size);
                 Assert.Equal((byte)18, price.Precision);
                 Assert.Equal((byte)2, price.Scale);
@@ -67,7 +67,7 @@ public sealed class SqlServerCrudQueryBuilderTests
             model,
             updateMask: ["Name", "Price"],
             tableNameOverride: "sales.Products");
-        var parameters = DescribeParameters(artifact.Parameters);
+        var parameters = artifact.Parameters;
 
         Assert.Equal(
             "UPDATE [sales].[Products] SET [product_name] = @Name, [Price] = @Price WHERE [Id] = @Id;",
@@ -75,9 +75,9 @@ public sealed class SqlServerCrudQueryBuilderTests
 
         Assert.Collection(
             parameters,
-            name => Assert.Equal(("Name", "Keyboard", "String", 64, null, null), ToTuple(name)),
-            price => Assert.Equal(("Price", "DBNull", "Decimal", (int?)null, (byte?)18, (byte?)2), ToTuple(price)),
-            id => Assert.Equal(("Id", "42", "Int32", (int?)null, (byte?)null, (byte?)null), ToTuple(id)));
+            name => Assert.Equal(("Name", "Keyboard", DbType.String, 64, null, null), ToTuple(name)),
+            price => Assert.Equal(("Price", DBNull.Value, DbType.Decimal, (int?)null, (byte?)18, (byte?)2), ToTuple(price)),
+            id => Assert.Equal(("Id", 42, DbType.Int32, (int?)null, (byte?)null, (byte?)null), ToTuple(id)));
     }
 
     [Fact]
@@ -111,8 +111,8 @@ public sealed class SqlServerCrudQueryBuilderTests
 
         Assert.Equal(stringArtifact.Query, typedArtifact.Query);
         Assert.Equal(
-            DescribeParameters(stringArtifact.Parameters).Select(ToTuple),
-            DescribeParameters(typedArtifact.Parameters).Select(ToTuple));
+            stringArtifact.Parameters.Select(ToTuple),
+            typedArtifact.Parameters.Select(ToTuple));
     }
 
     [Fact]
@@ -142,15 +142,15 @@ public sealed class SqlServerCrudQueryBuilderTests
         };
 
         var artifact = _builder.BuildUpdate(model, x => x.Quantity);
-        var parameters = DescribeParameters(artifact.Parameters);
+        var parameters = artifact.Parameters;
 
         Assert.Equal(
             "UPDATE [dbo].[Inventory] SET [Quantity] = @Quantity WHERE [Id] = @Id;",
             artifact.Query);
         Assert.Collection(
             parameters,
-            quantity => Assert.Equal(("Quantity", "12", "Int32", (int?)null, (byte?)null, (byte?)null), ToTuple(quantity)),
-            id => Assert.Equal(("Id", "7", "Int32", (int?)null, (byte?)null, (byte?)null), ToTuple(id)));
+            quantity => Assert.Equal(("Quantity", 12, DbType.Int32, (int?)null, (byte?)null, (byte?)null), ToTuple(quantity)),
+            id => Assert.Equal(("Id", 7, DbType.Int32, (int?)null, (byte?)null, (byte?)null), ToTuple(id)));
     }
 
     [Fact]
@@ -270,65 +270,17 @@ public sealed class SqlServerCrudQueryBuilderTests
             exception.Message);
     }
 
-    private static (string Name, string Value, string? DbType, int? Size, byte? Precision, byte? Scale) ToTuple(
-        ParameterDescription description)
+    private static (string Name, object? Value, DbType DbType, int? Size, byte? Precision, byte? Scale) ToTuple(
+        SqlParameterArtifact parameter)
     {
         return (
-            description.Name,
-            description.Value,
-            description.DbType,
-            description.Size,
-            description.Precision,
-            description.Scale);
+            parameter.Name,
+            parameter.Value,
+            parameter.DbType,
+            parameter.Size,
+            parameter.Precision,
+            parameter.Scale);
     }
-
-    private static IReadOnlyList<ParameterDescription> DescribeParameters(DynamicParameters parameters)
-    {
-        var field = typeof(DynamicParameters).GetField("parameters", BindingFlags.Instance | BindingFlags.NonPublic)
-            ?? throw new InvalidOperationException("Unable to inspect DynamicParameters.");
-        var parameterMap = field.GetValue(parameters) as IDictionary
-            ?? throw new InvalidOperationException("Unable to inspect DynamicParameters.");
-
-        var results = new List<ParameterDescription>();
-        foreach (DictionaryEntry entry in parameterMap)
-        {
-            var parameter = entry.Value ?? throw new InvalidOperationException("Parameter metadata is missing.");
-            var parameterType = parameter.GetType();
-
-            results.Add(new ParameterDescription(
-                (string)entry.Key,
-                FormatValue(parameterType.GetProperty("Value")?.GetValue(parameter)),
-                parameterType.GetProperty("DbType")?.GetValue(parameter)?.ToString(),
-                parameterType.GetProperty("Size")?.GetValue(parameter) as int?,
-                parameterType.GetProperty("Precision")?.GetValue(parameter) as byte?,
-                parameterType.GetProperty("Scale")?.GetValue(parameter) as byte?));
-        }
-
-        return results;
-    }
-
-    private static string FormatValue(object? value)
-    {
-        if (value is null)
-        {
-            return "null";
-        }
-
-        if (ReferenceEquals(value, DBNull.Value))
-        {
-            return "DBNull";
-        }
-
-        return value.ToString() ?? "null";
-    }
-
-    private sealed record ParameterDescription(
-        string Name,
-        string Value,
-        string? DbType,
-        int? Size,
-        byte? Precision,
-        byte? Scale);
 
     [Table("Products", Schema = "dbo")]
     private sealed class TestProduct

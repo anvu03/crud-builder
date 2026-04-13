@@ -1,31 +1,45 @@
 # EzCrud
 
-EzCrud is a small .NET library for building SQL Server `INSERT` and `UPDATE` statements from annotated POCOs.
+EzCrud builds SQL Server `INSERT` and `UPDATE` statements from annotated POCO models.
 
-It uses `System.ComponentModel.DataAnnotations` attributes plus Dapper `DynamicParameters` to produce:
+Output:
 
-- a SQL string with bracket-quoted identifiers
-- typed parameter metadata for Dapper
+- SQL text with bracket-quoted identifiers
+- read-only parameter descriptors with `DbType`, `Size`, `Precision`, and `Scale`
 
 ## Features
 
-- `INSERT` generation from model properties
-- `UPDATE` generation from a property mask plus key fields
-- SQL Server-specific identifier quoting
-- `DataAnnotations` support for tables, columns, keys, and generated fields
-- Dapper parameter metadata for common scalar CLR types
+- `INSERT` generation from mapped model properties
+- `UPDATE` generation from typed property expressions or string masks
+- SQL Server table/column quoting
+- `DataAnnotations` support for table, column, key, generated, and ignored properties
+- parameter metadata for common scalar CLR types
 
 ## Requirements
 
 - .NET SDK 10.0
 - SQL Server-oriented models
-- Dapper at runtime
 
-## Project Structure
+## Public API
 
-- `EzCrud/Sql/` contains the SQL Server builder and its support types
-- `EzCrud.Tests/` contains the xUnit test suite
-- `crud-builder.sln` is the solution entry point
+- `ISqlServerCrudQueryBuilder`
+- `SqlServerCrudQueryBuilder`
+- `SqlQueryArtifact`
+- `SqlParameterArtifact`
+
+`SqlQueryArtifact` contains:
+
+- `Query`: generated SQL string
+- `Parameters`: `IReadOnlyList<SqlParameterArtifact>`
+
+`SqlParameterArtifact` contains:
+
+- `Name`
+- `Value`
+- `DbType`
+- `Size`
+- `Precision`
+- `Scale`
 
 ## Usage
 
@@ -52,6 +66,7 @@ public sealed class Product
 }
 
 var builder = new SqlServerCrudQueryBuilder();
+
 var artifact = builder.BuildInsert(new Product
 {
     Id = 42,
@@ -61,9 +76,14 @@ var artifact = builder.BuildInsert(new Product
 
 Console.WriteLine(artifact.Query);
 // INSERT INTO [dbo].[Products] ([product_name], [Price]) VALUES (@Name, @Price);
+
+foreach (var parameter in artifact.Parameters)
+{
+    Console.WriteLine($"{parameter.Name}: {parameter.Value} ({parameter.DbType})");
+}
 ```
 
-### Update
+### Update With Typed Mask
 
 ```csharp
 var artifact = builder.BuildUpdate(
@@ -80,12 +100,25 @@ Console.WriteLine(artifact.Query);
 // UPDATE [dbo].[Products] SET [product_name] = @Name, [Price] = @Price WHERE [Id] = @Id;
 ```
 
-`BuildUpdate` uses:
+### Update With Table Override
 
-- typed property expressions to choose which properties are written in the `SET` clause
-- `[Key]` properties for the `WHERE` clause
+```csharp
+var artifact = builder.BuildUpdate(
+    new Product
+    {
+        Id = 42,
+        Name = "Keyboard",
+        Price = 79.99m
+    },
+    "sales.Products",
+    x => x.Name,
+    x => x.Price);
 
-For dynamic scenarios, the existing string-mask overload remains available:
+Console.WriteLine(artifact.Query);
+// UPDATE [sales].[Products] SET [product_name] = @Name, [Price] = @Price WHERE [Id] = @Id;
+```
+
+### Update With Dynamic Mask
 
 ```csharp
 var artifact = builder.BuildUpdate(
@@ -93,16 +126,19 @@ var artifact = builder.BuildUpdate(
     updateMask: ["Name", "Price"]);
 ```
 
-## Model Conventions
+## Model Rules
 
-- `BuildInsert` writes all mapped, non-generated properties
-- `BuildUpdate` writes only properties named in `updateMask`
+- `BuildInsert` includes mapped properties that are not database-generated
+- `BuildUpdate` includes only properties selected by mask
+- `[Key]` properties are required for `UPDATE` and used in `WHERE`
+- `[Key]` properties cannot appear in update mask
+- `[DatabaseGenerated(...)]` properties are excluded from `INSERT`
+- generated/computed properties cannot appear in update mask
 - `[NotMapped]` properties are ignored
-- `[DatabaseGenerated(...)]` properties are excluded from `INSERT` and cannot be included in `updateMask`
-- `[Key]` properties are required for `UPDATE`
-- table and column names are quoted with `[...]`
+- table and column names are bracket-quoted
+- null property values become `DBNull.Value` in parameter descriptors
 
-Supported scalar property types include:
+## Supported Scalar Types
 
 - primitives and enums
 - `string`
@@ -115,18 +151,21 @@ Supported scalar property types include:
 - `TimeOnly`
 - `byte[]`
 
-## Public API
+## Validation Behavior
 
-- `ISqlServerCrudQueryBuilder`
-- `SqlServerCrudQueryBuilder`
-- `SqlQueryArtifact`
+`BuildUpdate` rejects:
 
-`SqlQueryArtifact` contains the generated query and the Dapper `DynamicParameters` instance.
-`BuildUpdate` supports both typed property expressions and string masks.
+- empty masks
+- blank property names in string masks
+- unknown properties
+- non-mapped or unsupported properties
+- `[Key]` properties in mask
+- generated/computed properties in mask
+- invalid typed expressions such as method calls, nested property access, fields, static properties, or indexers
 
-## Build and Test
+## Build And Test
 
-Run from the repository root:
+Run from repo root:
 
 ```bash
 dotnet build crud-builder.sln
@@ -134,7 +173,8 @@ dotnet test crud-builder.sln
 dotnet test EzCrud.Tests/EzCrud.Tests.csproj --filter SqlServerCrudQueryBuilderTests
 ```
 
-## Notes
+## Project Structure
 
-- The library targets `net10.0`
-- This repository currently focuses on SQL Server CRUD generation only
+- `EzCrud/Sql/` contains library code
+- `EzCrud.Tests/` contains xUnit tests
+- `crud-builder.sln` is solution entry point

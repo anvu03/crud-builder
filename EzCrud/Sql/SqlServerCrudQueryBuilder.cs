@@ -1,7 +1,6 @@
 using System.Data;
 using System.Linq.Expressions;
 using System.Reflection;
-using Dapper;
 
 namespace EzCrud.Sql;
 
@@ -26,17 +25,15 @@ public sealed class SqlServerCrudQueryBuilder : ISqlServerCrudQueryBuilder
                 $"Model '{metadata.ModelType.Name}' has no writable mapped properties for INSERT.");
         }
 
-        var parameters = new DynamicParameters();
-        foreach (var property in insertProperties)
-        {
-            AddParameter(parameters, property, model);
-        }
+        var parameters = insertProperties
+            .Select(property => CreateParameter(property, model))
+            .ToList();
 
         var columnSql = string.Join(", ", insertProperties.Select(p => QuoteIdentifier(p.ColumnName)));
         var valueSql = string.Join(", ", insertProperties.Select(p => $"@{p.PropertyName}"));
         var query = $"INSERT INTO {tableName} ({columnSql}) VALUES ({valueSql});";
 
-        return new SqlQueryArtifact(query, parameters);
+        return new SqlQueryArtifact(query, parameters.AsReadOnly());
     }
 
     public SqlQueryArtifact BuildUpdate<T>(
@@ -71,16 +68,10 @@ public sealed class SqlServerCrudQueryBuilder : ISqlServerCrudQueryBuilder
         var selectedProperties = selection.UpdateProperties;
         var keyProperties = selection.KeyProperties;
 
-        var parameters = new DynamicParameters();
-        foreach (var property in selectedProperties)
-        {
-            AddParameter(parameters, property, model);
-        }
-
-        foreach (var keyProperty in keyProperties)
-        {
-            AddParameter(parameters, keyProperty, model);
-        }
+        var parameters = selectedProperties
+            .Select(property => CreateParameter(property, model))
+            .Concat(keyProperties.Select(keyProperty => CreateParameter(keyProperty, model)))
+            .ToList();
 
         var setSql = string.Join(
             ", ",
@@ -90,7 +81,7 @@ public sealed class SqlServerCrudQueryBuilder : ISqlServerCrudQueryBuilder
             keyProperties.Select(p => $"{QuoteIdentifier(p.ColumnName)} = @{p.PropertyName}"));
         var query = $"UPDATE {tableName} SET {setSql} WHERE {whereSql};";
 
-        return new SqlQueryArtifact(query, parameters);
+        return new SqlQueryArtifact(query, parameters.AsReadOnly());
     }
 
     private static string GetPropertyName<T>(Expression<Func<T, object?>> expression)
@@ -145,14 +136,17 @@ public sealed class SqlServerCrudQueryBuilder : ISqlServerCrudQueryBuilder
         return propertyInfo.Name;
     }
 
-    private static void AddParameter<T>(DynamicParameters parameters, SqlPropertyMetadata property, T model)
+    private static SqlParameterArtifact CreateParameter<T>(SqlPropertyMetadata property, T model)
     {
         var value = property.GetValue(model) ?? DBNull.Value;
-        parameters.Add(
+        var dbType = property.DbType
+            ?? throw new InvalidOperationException(
+                $"Property '{property.Property.DeclaringType?.Name}.{property.PropertyName}' does not map to a supported DbType.");
+
+        return new SqlParameterArtifact(
             property.PropertyName,
             value,
-            property.DbType,
-            ParameterDirection.Input,
+            dbType,
             property.Size,
             property.Precision,
             property.Scale);
