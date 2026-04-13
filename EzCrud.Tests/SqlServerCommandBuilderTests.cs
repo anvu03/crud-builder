@@ -6,9 +6,9 @@ using EzCrud.Sql;
 
 namespace EzCrud.Tests;
 
-public sealed class SqlServerCrudQueryBuilderTests
+public sealed class SqlServerCommandBuilderTests
 {
-    private readonly SqlServerCrudQueryBuilder _builder = new();
+    private readonly SqlServerCommandBuilder _builder = new();
 
     [Fact]
     public void BuildInsert_UsesAnnotationDrivenParameterMetadata()

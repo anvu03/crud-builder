@@ -2,7 +2,7 @@ using System.Linq.Expressions;
 
 namespace EzCrud.Sql;
 
-public interface ISqlServerCrudQueryBuilder
+public interface ISqlServerCommandBuilder
 {
     SqlQueryArtifact BuildInsert<T>(T model, string? tableNameOverride = null);
 

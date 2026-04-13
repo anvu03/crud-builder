@@ -22,8 +22,8 @@ Output:
 
 ## Public API
 
-- `ISqlServerCrudQueryBuilder`
-- `SqlServerCrudQueryBuilder`
+- `ISqlServerCommandBuilder`
+- `SqlServerCommandBuilder`
 - `SqlQueryArtifact`
 - `SqlParameterArtifact`
 
@@ -65,7 +65,7 @@ public sealed class Product
     public decimal? Price { get; set; }
 }
 
-var builder = new SqlServerCrudQueryBuilder();
+var builder = new SqlServerCommandBuilder();
 
 var artifact = builder.BuildInsert(new Product
 {
@@ -170,7 +170,7 @@ Run from repo root:
 ```bash
 dotnet build crud-builder.sln
 dotnet test crud-builder.sln
-dotnet test EzCrud.Tests/EzCrud.Tests.csproj --filter SqlServerCrudQueryBuilderTests
+dotnet test EzCrud.Tests/EzCrud.Tests.csproj --filter SqlServerCommandBuilderTests
 ```
 
 ## Project Structure

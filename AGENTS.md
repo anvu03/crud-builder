@@ -6,7 +6,7 @@
 ## Build, Test, and Development Commands
 - `dotnet build crud-builder.sln` builds the library and test project.
 - `dotnet test crud-builder.sln` runs the full xUnit suite.
-- `dotnet test EzCrud.Tests/EzCrud.Tests.csproj --filter SqlServerCrudQueryBuilderTests` runs the main builder tests only.
+- `dotnet test EzCrud.Tests/EzCrud.Tests.csproj --filter SqlServerCommandBuilderTests` runs the main builder tests only.
 
 Run commands from the repository root. The projects target `net10.0`, so use a matching .NET SDK.
 

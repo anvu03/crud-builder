@@ -4,7 +4,7 @@ using System.Reflection;
 
 namespace EzCrud.Sql;
 
-public sealed class SqlServerCrudQueryBuilder : ISqlServerCrudQueryBuilder
+public sealed class SqlServerCommandBuilder : ISqlServerCommandBuilder
 {
     private readonly SqlServerModelMetadataProvider _metadataProvider = new();
 
